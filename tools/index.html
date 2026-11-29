@@ -1,32 +1,110 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>피더 : 현장도구모음</title>
-<link rel="manifest" href="/tools/manifest.json">
-<link rel="icon" href="/tools/assets/icons/icon-192.png">
-<link rel="apple-touch-icon" href="/tools/assets/icons/apple-touch-icon.png">
-<meta name="theme-color" content="#FF6B2B">
-<script>
-  // 저장된 테마를 CSS 그리기 전에 먼저 적용해서 어두운 화면이 잠깐 번쩍이는 걸 방지
-  (function () {
-    var t = localStorage.getItem('feederTheme');
-    if (t !== 'dark') document.documentElement.setAttribute('data-theme', 'light');
-  })();
-</script>
-<link rel="stylesheet" href="/tools/shell/shell-base.css?v=26">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>어가 — 웹판은 문을 닫았어요</title>
+  <meta name="theme-color" content="#1A1E2E" />
+  <link rel="icon" href="/assets/eoga-icon.png" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --steel: #1A1E2E;
+      --line: rgba(255,255,255,0.08);
+      --orange: #FF6B2B;
+      --text: #F0F2FF;
+      --text-dim: #9AA3BF;
+    }
+
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--steel);
+      color: var(--text);
+      font-family: 'Pretendard Variable', 'Pretendard', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; }
+    a:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; border-radius: 6px; }
+
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 72px 24px 56px;
+    }
+
+    .icon { width: 56px; height: 56px; border-radius: 14px; display: block; margin-bottom: 22px; }
+
+    h1 {
+      font-size: clamp(30px, 8.6vw, 40px);
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      line-height: 1.2;
+    }
+
+    .lead { margin-top: 14px; max-width: 22em; color: var(--text-dim); }
+
+    .btn {
+      display: inline-block;
+      margin-top: 28px;
+      background: var(--orange);
+      color: var(--steel);
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      text-decoration: none;
+      padding: 15px 24px;
+      border-radius: 14px;
+    }
+    .btn:hover { background: #FF7E45; }
+
+    .note { margin-top: 12px; font-size: 13px; color: var(--text-dim); }
+
+    footer { border-top: 1px solid var(--line); padding: 22px 24px 36px; }
+
+    footer ul {
+      list-style: none;
+      max-width: 552px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+    }
+
+    footer a { font-size: 13px; color: var(--text-dim); text-decoration: none; }
+    footer a:hover { color: var(--text); }
+  </style>
 </head>
 <body>
 
-<main id="view-mount"></main>
+<main>
+  <img class="icon" src="/assets/eoga-icon.png" alt="" width="56" height="56" />
+  <h1>웹판은 문을 닫았어요</h1>
+  <p class="lead">어가(옛 이름 피더)는 이제 앱으로 써요. 공수달력, 물량작성, 자재대여, 게시판이 앱에 다 있어요.</p>
+  <a class="btn" href="/eoga/">어가 앱 보기</a>
+  <p class="note">앱에서는 새로 가입해서 써요.</p>
+</main>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js"></script>
-<script type="module" src="/tools/shell/app.js?v=26"></script>
-<script src="/tools/assets/presence.js?v=4"></script>
+<footer>
+  <ul>
+    <li><a href="/">Praiselab</a></li>
+    <li><a href="/tools/terms.html">이용약관</a></li>
+    <li><a href="/tools/privacy.html">개인정보처리방침</a></li>
+  </ul>
+</footer>
+
 </body>
 </html>

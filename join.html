@@ -1,36 +1,65 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>피더 팀 초대</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap');
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: 'Noto Sans KR', sans-serif;
-    background: #1A1E2E;
-    color: #F0F2FF;
-    min-height: 100vh;
-    display: flex; align-items: center; justify-content: center;
-    text-align: center;
-  }
-  .brand { font-size: 22px; font-weight: 900; margin-bottom: 8px; }
-  .sub { font-size: 13px; color: #8892B0; }
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>어가 팀 초대</title>
+  <meta name="theme-color" content="#1A1E2E" />
+  <link rel="icon" href="/assets/eoga-icon.png" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: #1A1E2E;
+      color: #F0F2FF;
+      font-family: -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      word-break: keep-all;
+      padding: 72px 24px 48px;
+    }
+    main { max-width: 600px; margin: 0 auto; }
+    .icon { width: 56px; height: 56px; border-radius: 14px; display: block; margin-bottom: 22px; }
+    h1 { font-size: 30px; font-weight: 900; letter-spacing: -0.04em; line-height: 1.2; }
+    p { margin-top: 12px; color: #9AA3BF; }
+    .code { color: #F0F2FF; font-weight: 800; letter-spacing: 0.08em; }
+    .btn {
+      display: inline-block;
+      margin-top: 26px;
+      background: #FF6B2B;
+      color: #1A1E2E;
+      font-weight: 800;
+      text-decoration: none;
+      padding: 15px 24px;
+      border-radius: 14px;
+    }
+    a:focus-visible { outline: 2px solid #FF6B2B; outline-offset: 3px; border-radius: 6px; }
+    .note { font-size: 13px; }
+  </style>
 </head>
 <body>
-  <div>
-    <div class="brand">🧰 피더</div>
-    <div class="sub">팀 초대 확인 중…</div>
-  </div>
-  <script>
-    var code = new URLSearchParams(location.search).get('code') || '';
-    var target = 'tools/index.html' + (code ? ('?join=' + encodeURIComponent(code)) : '');
-    setTimeout(function () { location.replace(target); }, 50);
-  </script>
-  <noscript>
-    <p>자바스크립트를 켜주세요. <a href="tools/index.html">피더 홈으로 이동</a></p>
-  </noscript>
+<main>
+  <img class="icon" src="/assets/eoga-icon.png" alt="" width="56" height="56" />
+  <h1>어가 팀 초대</h1>
+  <p id="lead">플레이 스토어에서 어가 앱을 깔고 가입하면 팀 참가 확인창이 떠요.</p>
+  <p id="code-line" hidden>초대 코드 <span class="code" id="code"></span></p>
+  <a class="btn" id="store" href="https://play.google.com/store/apps/details?id=pray.feeder.app">구글 플레이에서 받기</a>
+  <p class="note">앱이 이미 있으면 도구모음 ☰ → 팀 참가에 초대 코드를 넣어 주세요. 아이폰 앱은 준비 중이에요.</p>
+</main>
+<script>
+  // 옛 초대 주소(join.html?code=CODE)를 앱의 초대 주소와 같은 꼴(플레이 스토어 + referrer «join=CODE»)로 넘긴다.
+  (function () {
+    var raw = new URLSearchParams(location.search).get('code') || '';
+    var code = raw.trim().toUpperCase();
+    var store = 'https://play.google.com/store/apps/details?id=pray.feeder.app';
+    if (!/^[A-Z0-9]{6}$/.test(code)) return; // 팀 코드는 영문 대문자·숫자 6자리 — 꼴이 다르면 넘기지 않는다
+    var target = store + '&referrer=' + encodeURIComponent('join=' + code);
+    document.getElementById('store').href = target;
+    document.getElementById('code').textContent = code;
+    document.getElementById('code-line').hidden = false;
+    setTimeout(function () { location.replace(target); }, 1200);
+  })();
+</script>
 </body>
 </html>
