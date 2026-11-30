@@ -1,13 +1,48 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="robots" content="noindex" />
-  <meta http-equiv="refresh" content="0; url=/tools/" />
-  <title>어가 — 웹판은 문을 닫았어요</title>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>공수달력</title>
+<script>
+  // 닫기 전 진입 화면들(index·community 등)과 같은 테마 설정 — 'feederTheme' 이 dark 가 아니면 밝은 셸 토큰
+  (function () {
+    try {
+      var t = localStorage.getItem('feederTheme');
+      if (t !== 'dark') document.documentElement.setAttribute('data-theme', 'light');
+    } catch (e) {}
+  })();
+</script>
+<link rel="stylesheet" href="/tools/gongsu-guest/shell-base.css?v=1">
+<link rel="stylesheet" href="/tools/gongsu-guest/gongsu-calendar.css?v=1">
 </head>
 <body>
-  <p><a href="/tools/">웹판은 문을 닫았어요. 안내 보기</a></p>
+
+<main id="view-mount">
+<div class="gc-locked" id="gc-loading" style="display:flex;">
+  <span class="gc-locked-icon">📅</span>
+  <h1 id="gc-loading-title">불러오는 중…</h1>
+  <p id="gc-loading-sub">잠시만 기다려주세요</p>
+  <a href="javascript:void(0)" id="gc-loading-retry" style="display:none;">다시 시도 →</a>
+</div>
+<div id="gc-react-root"></div>
+</main>
+
+<script>
+  // boot.js 자체가 안 실릴 때(망이 끊겼거나 파일을 못 받았을 때)에도 «불러오는 중…» 에 멈춰 있지 않게.
+  // boot.js 가 실리면 window.gcGuestBooted 를 세운다.
+  setTimeout(function () {
+    if (window.gcGuestBooted) return;
+    var box = document.getElementById('gc-loading');
+    if (!box || box.style.display === 'none') return;
+    document.getElementById('gc-loading-title').textContent = '연결이 지연되고 있어요';
+    document.getElementById('gc-loading-sub').textContent = '인터넷 연결을 확인해주세요';
+    var retry = document.getElementById('gc-loading-retry');
+    retry.style.display = 'inline-block';
+    retry.onclick = function () { location.reload(); };
+  }, 15000);
+</script>
+<script type="module" src="/tools/gongsu-guest/boot.js?v=1"></script>
 </body>
 </html>
