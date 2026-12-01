@@ -292,5 +292,20 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .gg-teampreset-btn { padding:7px 14px; border-radius:9px; background:var(--gg-card); border:1.5px solid var(--gg-line); font-size:13px; font-weight:700; color:var(--gg-ink-soft); }
 .gg-teampreset-btn:hover { background:var(--gg-accent-soft); border-color:var(--gg-accent); color:var(--gg-accent); }
 
+/* 기록 내보내기·불러오기 겹창 */
+.gg-io-lead { font-size:13.5px; color:var(--gg-ink-soft); line-height:1.6; margin:0 0 14px; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-summary { padding:12px 14px; border-radius:12px; background:var(--gg-paper); border:1px solid var(--gg-line); font-size:13.5px; font-weight:700; color:var(--gg-ink); line-height:1.6; margin-bottom:14px; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-sub { font-size:12.5px; font-weight:600; color:var(--gg-ink-soft); }
+.gg-io-msg { font-size:13px; font-weight:700; color:var(--gg-accent); line-height:1.5; margin:0 0 12px; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-error { font-size:13px; font-weight:700; color:#B4472A; line-height:1.5; margin:12px 0 0; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-warn { font-size:13px; font-weight:800; color:#B4472A; line-height:1.5; margin:0 0 6px; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-textarea { display:block; min-height:96px; font-size:16px; word-break:break-all; }
+.gg-io-textarea-out { font-size:12px; font-family:ui-monospace, Menlo, Consolas, monospace; margin-bottom:12px; }
+.gg-io-gap { margin:0 0 16px; }
+.gg-sheet-actions .gg-io-wide { flex:1; }
+.gg-btn:disabled { opacity:.6; }
+.gg-toast { position:fixed; top:72px; left:50%; transform:translateX(-50%); z-index:40; max-width:calc(100% - 32px); padding:11px 18px; border-radius:12px; background:var(--gg-accent-dark); color:#fff; font-size:13.5px; font-weight:800; box-shadow:0 8px 24px rgba(30,25,18,.25); animation:gg-fade .18s ease; text-align:center; display:flex; align-items:center; gap:12px; word-break:keep-all; }
+.gg-toast-undo { flex-shrink:0; font-size:13px; font-weight:800; color:#F5C98A; padding:4px 2px; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
+
 @media (prefers-reduced-motion: reduce) { * { animation-duration:.001ms !important; transition-duration:.001ms !important; } }
 

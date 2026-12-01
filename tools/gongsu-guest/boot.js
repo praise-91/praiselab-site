@@ -4,7 +4,7 @@
 // ⚠️ 이 폴더의 JS·CSS 를 고치면 ?v= 를 진입 HTML(tools/gongsu-calendar.html)·boot.js·import 에서 한꺼번에 올린다
 //    (정적 파일은 4시간 캐시 · HTML 만 바로 갱신된다).
 
-const V = '1';
+const V = '2';
 const REACT_SRC = '/tools/gongsu-guest/react.production.min.js?v=' + V;
 const REACT_DOM_SRC = '/tools/gongsu-guest/react-dom.production.min.js?v=' + V;
 
@@ -86,7 +86,7 @@ async function startGuest() {
 
   await loadScript(REACT_SRC);
   await loadScript(REACT_DOM_SRC);
-  const { App } = await import('./gongsu-calendar-app.js?v=1');
+  const { App } = await import('./gongsu-calendar-app.js?v=2');
   const root = window.ReactDOM.createRoot($('gc-react-root'));
   root.render(window.React.createElement(App));
   $('gc-loading').style.display = 'none';

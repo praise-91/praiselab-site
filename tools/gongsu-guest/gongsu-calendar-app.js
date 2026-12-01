@@ -257,6 +257,133 @@ function computeSummary(entries, start, end, defaultUnitPrice, taxMode, hireDate
     totalExpense
   };
 }
+
+/* ---- 기록 내보내기·불러오기 (순수 함수 — 앱 쪽 불러오기도 같은 꼴을 읽는다) ---- */
+const EXPORT_APP_ID = "eoga-gongsu-calendar";
+const EXPORT_FORMAT = 1;
+const ENTRY_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// 공수가 적힌 날 수 — 달력 아래 «총 N일»(monthStats.workDays · gongsu > 0 인 날)과 같은 뜻
+function countEntryDays(entries) {
+  if (!entries || typeof entries !== "object") return 0;
+  let n = 0;
+  Object.keys(entries).forEach(k => {
+    const e = entries[k];
+    if (e && typeof e === "object" && typeof e.gongsu === "number" && e.gongsu > 0) n += 1;
+  });
+  return n;
+}
+// entries 열쇠 가운데 날짜 꼴인 것의 가장 이른·늦은 날짜(없으면 null)
+function entryDateRange(entries) {
+  const keys = Object.keys(entries || {}).filter(k => ENTRY_DATE_RE.test(k)).sort();
+  return {
+    firstDate: keys.length ? keys[0] : null,
+    lastDate: keys.length ? keys[keys.length - 1] : null
+  };
+}
+const isPlainObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+// 불러온 숫자 칸: 유한한 숫자 → 그대로 · 숫자 꼴 문자열 → 숫자 · null → null(달력은 null 을 «없음»으로 읽는다) · 그 밖 → undefined(뺀다)
+function importNumber(v) {
+  if (v === null) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "string" && /^\s*-?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+// 하루 기록 하나를 고른다 — 얕은 사본(열쇠 순서 그대로) · 모르는 열쇠는 그대로 둔다
+function cleanImportEntry(e) {
+  const out = {};
+  Object.keys(e).forEach(k => {
+    const v = e[k];
+    if (k === "gongsu" || k === "unitPrice" || k === "allowance") {
+      const n = importNumber(v);
+      if (n !== undefined) out[k] = n;
+    } else if (k === "memo") {
+      if (typeof v === "string" || v === null) out[k] = v;
+      else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
+    } else if (k === "expenses") {
+      if (!isPlainObj(v)) return;
+      const ex = {};
+      Object.keys(v).forEach(ek => {
+        const n = importNumber(v[ek]);
+        if (n !== undefined) ex[ek] = n;
+      });
+      out[k] = ex;
+    } else {
+      out[k] = v;
+    }
+  });
+  return out;
+}
+function buildExportText(state, nowIso) {
+  return JSON.stringify({
+    app: EXPORT_APP_ID,
+    format: EXPORT_FORMAT,
+    exportedAt: nowIso,
+    source: "web-guest",
+    data: state
+  });
+}
+function readImportText(text) {
+  const src = String(text == null ? "" : text).replace(/^\uFEFF/, "").trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(src);
+  } catch (_) {
+    return { ok: false, reason: "not-json" };
+  }
+  let raw = parsed;
+  let exportedAt = null;
+  if (isPlainObj(parsed) && parsed.app === EXPORT_APP_ID) {
+    if (Number(parsed.format) > EXPORT_FORMAT) return { ok: false, reason: "newer-format" };
+    if (parsed.data !== undefined) {
+      raw = parsed.data;
+      exportedAt = typeof parsed.exportedAt === "string" ? parsed.exportedAt : null;
+    }
+  }
+  if (!isPlainObj(raw) || !isPlainObj(raw.entries)) return { ok: false, reason: "not-calendar" };
+  const entries = {};
+  let dropped = 0;
+  Object.keys(raw.entries).forEach(k => {
+    const e = raw.entries[k];
+    if (ENTRY_DATE_RE.test(k) && isPlainObj(e)) entries[k] = cleanImportEntry(e);
+    else dropped += 1;
+  });
+  if (Object.keys(entries).length === 0) return { ok: false, reason: "empty" };
+  // 열쇠 순서는 들어온 그대로 두고, 없는 기본 칸만 뒤에 채운다(멀쩡한 자료는 한 글자도 안 바뀌게)
+  const defs = defaultState();
+  const state = {};
+  Object.keys(raw).forEach(k => {
+    state[k] = raw[k];
+  });
+  Object.keys(defs).forEach(k => {
+    if (!(k in state)) state[k] = defs[k];
+  });
+  state.entries = entries;
+  // 달력이 그대로 믿고 쓰는 칸 — 꼴이 틀리면 그리다 멈추거나 그 상태가 저장돼 되풀이된다
+  const up = importNumber(state.defaultUnitPrice);
+  state.defaultUnitPrice = up === undefined || up === null ? defs.defaultUnitPrice : up;
+  const al = importNumber(state.defaultAllowance);
+  state.defaultAllowance = al === undefined || al === null ? defs.defaultAllowance : al;
+  if (state.taxMode !== "worker" && state.taxMode !== "freelance33") state.taxMode = "worker";
+  if (typeof state.theme !== "string") state.theme = defs.theme;
+  state.hireDates = Array.isArray(state.hireDates) ? state.hireDates.filter(d => typeof d === "string" && ENTRY_DATE_RE.test(d)) : [];
+  state.customChips = Array.isArray(state.customChips) ? state.customChips.filter(c => {
+    if (typeof c === "number") return Number.isFinite(c);
+    return isPlainObj(c) && typeof c.value === "number" && Number.isFinite(c.value) && (c.name == null || typeof c.name === "string");
+  }) : [];
+  const range = entryDateRange(entries);
+  return {
+    ok: true,
+    state,
+    days: countEntryDays(entries),
+    firstDate: range.firstDate,
+    lastDate: range.lastDate,
+    exportedAt,
+    dropped
+  };
+}
 function App() {
   const [state, setState] = useState(null);
   const [cursor, setCursor] = useState(() => {
@@ -273,6 +400,9 @@ function App() {
   const [showTeam, setShowTeam] = useState(false);
   const [showBulkPrice, setShowBulkPrice] = useState(false);
   const [showMyStats, setShowMyStats] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [toast, setToast] = useState(null);
   const [showNetPay, setShowNetPay] = useState(true);
   // 게스트 데이터소실 경고 배너 — 세션(탭)마다 다시 보이게, 완전히 끄진 않음
   const [showGuestNotice, setShowGuestNotice] = useState(() => !!window.gcIsGuest && !sessionStorage.getItem("gc_guest_notice_dismissed"));
@@ -297,11 +427,13 @@ function App() {
       setShowMenu(false);
       setShowBulkPrice(false);
       setShowMyStats(false);
+      setShowExport(false);
+      setShowImport(false);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  const overlayKey = dayModal ? "day" : showMenu ? "menu" : showSummary ? "summary" : showChipEdit ? "settings" : showTeam ? "team" : showBulkPrice ? "bulkprice" : showMyStats ? "mystats" : null;
+  const overlayKey = dayModal ? "day" : showMenu ? "menu" : showSummary ? "summary" : showChipEdit ? "settings" : showTeam ? "team" : showBulkPrice ? "bulkprice" : showMyStats ? "mystats" : showExport ? "export" : showImport ? "import" : null;
   const prevOverlayKey = useRef(null);
   useEffect(() => {
     const prev = prevOverlayKey.current;
@@ -352,6 +484,53 @@ function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-gg-theme", (state && state.theme) || "cream");
   }, [state && state.theme]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.undo ? 8000 : 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+  const undoImportRef = useRef(null);
+  // 불러오기 — ① 지금 기록을 따로 떠 둔다(최근 셋만 남김) ② 본 열쇠에 바로 쓴다 ③ 화면을 바꾼다.
+  // ①·② 가 실패하면 멈추고 { ok: false, message } 를 돌려준다(겹창이 그 글을 띄운다).
+  const applyImport = async result => {
+    const backupPrefix = STORE_KEY + ":before-import-";
+    try {
+      await window.storage.set(backupPrefix + Date.now(), JSON.stringify(state));
+    } catch (_) {
+      return { ok: false, message: "지금 기록을 떠 두지 못해서 불러오지 않았어요. 먼저 «기록 내보내기» 로 받아 둔 뒤 다시 해 주세요." };
+    }
+    try {
+      const lsPrefix = "gc_guest_" + backupPrefix;
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(lsPrefix) === 0) keys.push(k);
+      }
+      keys.sort((a, b) => Number(a.slice(lsPrefix.length)) - Number(b.slice(lsPrefix.length)));
+      keys.slice(0, Math.max(0, keys.length - 3)).forEach(k => localStorage.removeItem(k));
+    } catch (_) { /* noop */ }
+    try {
+      await window.storage.set(STORE_KEY, JSON.stringify(result.state));
+    } catch (_) {
+      return { ok: false, message: "저장하지 못해서 불러오지 않았어요." };
+    }
+    undoImportRef.current = state;
+    setState(result.state);
+    closeOverlay();
+    setToast({ text: `기록 ${result.days}일을 불러왔어요`, undo: true });
+    return { ok: true };
+  };
+  // 알림 띠의 «되돌리기» — 불러오기 직전 상태로 돌리고 본 열쇠에도 바로 쓴다
+  const undoImport = () => {
+    const prev = undoImportRef.current;
+    if (!prev) return;
+    undoImportRef.current = null;
+    setState(prev);
+    try {
+      Promise.resolve(window.storage.set(STORE_KEY, JSON.stringify(prev))).catch(() => {});
+    } catch (_) { /* 0.5초 저장 effect 가 한 번 더 쓴다 */ }
+    setToast({ text: "불러오기 전으로 되돌렸어요" });
+  };
   const grid = useMemo(() => {
     const first = new Date(cursor.y, cursor.m, 1);
     const startPad = first.getDay();
@@ -769,6 +948,14 @@ function App() {
     onMyStats: () => {
       setShowMenu(false);
       setShowMyStats(true);
+    },
+    onExport: () => {
+      setShowMenu(false);
+      setShowExport(true);
+    },
+    onImport: () => {
+      setShowMenu(false);
+      setShowImport(true);
     }
   }), showTeam && React.createElement(TeamModal, {
     onClose: closeOverlay
@@ -785,7 +972,20 @@ function App() {
     taxMode: state.taxMode,
     hireDates: state.hireDates,
     onClose: closeOverlay
-  }), showHireDateNudge && React.createElement("div", {
+  }), showExport && React.createElement(ExportModal, {
+    state,
+    onClose: closeOverlay
+  }), showImport && React.createElement(ImportModal, {
+    entries: state.entries,
+    onClose: closeOverlay,
+    onApply: applyImport
+  }), toast && React.createElement("div", {
+    className: "gg-toast",
+    role: "status"
+  }, React.createElement("span", null, toast.text), toast.undo && React.createElement("button", {
+    className: "gg-toast-undo",
+    onClick: undoImport
+  }, "되돌리기")), showHireDateNudge && React.createElement("div", {
     className: "gg-dialog-overlay",
     onClick: dismissHireDateNudge
   }, React.createElement("div", {
@@ -1368,7 +1568,9 @@ function Sidebar({
   onSettings,
   onTeam,
   onBulkPrice,
-  onMyStats
+  onMyStats,
+  onExport,
+  onImport
 }) {
   return React.createElement("div", {
     className: "gg-overlay gg-sidesheet-overlay",
@@ -1406,6 +1608,16 @@ function Sidebar({
   }, React.createElement("span", {
     className: "gg-menuitem-icon"
   }, "💰"), React.createElement("span", null, "단가 일괄변경")), React.createElement("button", {
+    className: "gg-menuitem",
+    onClick: onExport
+  }, React.createElement("span", {
+    className: "gg-menuitem-icon"
+  }, "📤"), React.createElement("span", null, "기록 내보내기")), React.createElement("button", {
+    className: "gg-menuitem",
+    onClick: onImport
+  }, React.createElement("span", {
+    className: "gg-menuitem-icon"
+  }, "📥"), React.createElement("span", null, "기록 불러오기")), React.createElement("button", {
     className: "gg-menuitem",
     style: { marginTop: "auto" },
     onClick: () => { onClose(); if (window.gcIsGuest) { location.href = "/eoga/"; } else { gcLogout(); } }
@@ -1565,6 +1777,318 @@ function BulkPriceModal({
     onClick: apply
   }, "적용"))));
 }
+const fmtKDay = ds => {
+  const [y, m, d] = ds.split("-").map(Number);
+  return `${y}년 ${m}월 ${d}일`;
+};
+const fmtKMonth = ds => {
+  const [y, m] = ds.split("-").map(Number);
+  return `${y}년 ${m}월`;
+};
+function readFileAsText(file) {
+  if (file && typeof file.text === "function") return file.text();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = () => reject(r.error);
+    r.readAsText(file);
+  });
+}
+function ExportModal({
+  state,
+  onClose
+}) {
+  const [msg, setMsg] = useState(null);
+  const [manualText, setManualText] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const textRef = useRef(null);
+  const days = countEntryDays(state.entries);
+  const range = entryDateRange(state.entries);
+  useEffect(() => {
+    if (manualText && textRef.current) {
+      textRef.current.focus();
+      textRef.current.select();
+    }
+  }, [manualText]);
+  const MSG_SAVED = "저장했어요. 파일은 잃어버리지 않는 곳에 둬 주세요.";
+  const MSG_DOWNLOAD = "내려받기를 시작했어요. 파일이 안 보이면 «글자로 복사» 를 써 주세요.";
+  const MSG_SAVE_FAIL = "파일로 저장하지 못했어요. «글자로 복사» 를 써 주세요.";
+  const isKakao = /KAKAOTALK/i.test(navigator.userAgent || "");
+  const makeText = () => buildExportText(state, new Date().toISOString());
+  const saveFile = async () => {
+    if (busy) return;
+    setBusy(true);
+    setManualText(null);
+    const text = makeText();
+    const n = new Date();
+    const name = `어가_공수달력_${n.getFullYear()}${pad(n.getMonth() + 1)}${pad(n.getDate())}.json`;
+    try {
+      let file = null;
+      try {
+        file = new File([text], name, { type: "application/json" });
+      } catch (_) {
+        file = null;
+      }
+      let canShareFile = false;
+      try {
+        const coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+        canShareFile = !!(file && coarse && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+      } catch (_) {
+        canShareFile = false;
+      }
+      if (canShareFile) {
+        try {
+          await navigator.share({ files: [file], title: "어가 공수달력 기록" });
+          setMsg(MSG_SAVED);
+          return;
+        } catch (e) {
+          if (e && e.name === "AbortError") return; // 사용자가 공유 창을 닫음
+          // 그 밖의 실패 — 내려받기로 넘어가면 사용자 동작이 풀려 막힐 수 있다. 글자를 겹창에 보여 준다.
+          setMsg(MSG_SAVE_FAIL);
+          setManualText(text);
+          return;
+        }
+      }
+      const blob = new Blob([text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMsg(MSG_DOWNLOAD);
+    } catch (_) {
+      setMsg(MSG_SAVE_FAIL);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copyText = async () => {
+    const text = makeText();
+    setManualText(null);
+    let done = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        done = true;
+      }
+    } catch (_) {
+      done = false;
+    }
+    if (!done) {
+      let ta = null;
+      try {
+        ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "0";
+        ta.style.left = "0";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        done = document.execCommand("copy");
+      } catch (_) {
+        done = false;
+      }
+      if (ta) ta.remove();
+    }
+    if (done) {
+      setMsg(`복사했어요(${text.length.toLocaleString("ko-KR")}자). 메모 앱에 붙여 둬 주세요. 카톡은 긴 글이 잘릴 수 있어요.`);
+    } else {
+      setManualText(text);
+      setMsg("아래 글자를 길게 눌러 복사해 주세요");
+    }
+  };
+  return React.createElement("div", {
+    className: "gg-overlay",
+    onClick: onClose
+  }, React.createElement("div", {
+    className: "gg-sheet",
+    onClick: e => e.stopPropagation()
+  }, React.createElement("div", {
+    className: "gg-sheet-grip"
+  }), React.createElement("div", {
+    className: "gg-sheet-head"
+  }, React.createElement("div", {
+    className: "gg-sheet-date"
+  }, "기록 내보내기"), React.createElement("button", {
+    className: "gg-x",
+    onClick: onClose,
+    "aria-label": "닫기"
+  }, "✕")), React.createElement("p", {
+    className: "gg-io-lead"
+  }, "지금까지 적은 공수 기록을 파일 하나로 받아 둬요. 폰을 바꾸거나 브라우저 기록이 지워져도 이 파일로 되살릴 수 있어요."), React.createElement("div", {
+    className: "gg-io-summary"
+  }, range.firstDate ? `기록 ${days}일 · ${fmtKMonth(range.firstDate)} ~ ${fmtKMonth(range.lastDate)}` : "아직 적은 기록이 없어요"), isKakao && React.createElement("p", {
+    className: "gg-io-warn"
+  }, "카톡 안에서는 파일 저장이 안 될 수 있어요. «글자로 복사» 를 써 주세요."), msg && React.createElement("p", {
+    className: "gg-io-msg",
+    role: "status"
+  }, msg), manualText && React.createElement("textarea", {
+    ref: textRef,
+    className: "gg-input gg-io-textarea gg-io-textarea-out",
+    readOnly: true,
+    rows: 5,
+    value: manualText
+  }), React.createElement("div", {
+    className: "gg-sheet-actions"
+  }, React.createElement("button", {
+    className: isKakao ? "gg-btn gg-btn-primary" : "gg-btn gg-btn-ghost",
+    style: isKakao ? {
+      background: "var(--gg-accent)"
+    } : undefined,
+    onClick: copyText
+  }, "글자로 복사"), React.createElement("button", {
+    className: isKakao ? "gg-btn gg-btn-ghost" : "gg-btn gg-btn-primary",
+    style: isKakao ? undefined : {
+      background: "var(--gg-accent)"
+    },
+    disabled: busy,
+    onClick: saveFile
+  }, "파일로 저장"))));
+}
+function ImportModal({
+  entries,
+  onClose,
+  onApply
+}) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState(null);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [applyError, setApplyError] = useState(null);
+  const fileRef = useRef(null);
+  const ERR_NOT_CAL = "공수달력 기록이 아니에요. 내보내기로 받은 파일이나 글자인지 확인해 주세요.";
+  const handleText = raw => {
+    const r = readImportText(raw);
+    if (r.ok) {
+      setError(null);
+      setResult(r);
+    } else {
+      setResult(null);
+      setError(r.reason === "newer-format" ? "더 새 버전에서 내보낸 기록이라 여기서는 읽을 수 없어요." : r.reason === "empty" ? "이 파일에는 공수 기록이 없어요." : ERR_NOT_CAL);
+    }
+  };
+  const onFile = async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = ""; // 같은 파일을 다시 골라도 읽히게
+    if (!f) return;
+    try {
+      handleText(await readFileAsText(f));
+    } catch (_) {
+      setResult(null);
+      setError(ERR_NOT_CAL);
+    }
+  };
+  const rangeText = (days, first, last) => first ? `${days}일 · ${fmtKDay(first)} ~ ${fmtKDay(last)}` : `${days}일`;
+  const head = React.createElement("div", {
+    className: "gg-sheet-head"
+  }, React.createElement("div", {
+    className: "gg-sheet-date"
+  }, "기록 불러오기"), React.createElement("button", {
+    className: "gg-x",
+    onClick: onClose,
+    "aria-label": "닫기"
+  }, "✕"));
+  let body;
+  if (result) {
+    const curDays = countEntryDays(entries);
+    const curRange = entryDateRange(entries);
+    const exported = result.exportedAt ? new Date(result.exportedAt) : null;
+    const exportedOk = exported && !isNaN(exported.getTime());
+    body = React.createElement(React.Fragment, null, React.createElement("div", {
+      className: "gg-io-summary"
+    }, React.createElement("div", null, "불러올 기록: " + rangeText(result.days, result.firstDate, result.lastDate)), exportedOk && React.createElement("div", {
+      className: "gg-io-sub"
+    }, `내보낸 날: ${exported.getFullYear()}년 ${exported.getMonth() + 1}월 ${exported.getDate()}일`), React.createElement("div", {
+      className: "gg-io-sub"
+    }, "지금 기록: " + (curRange.firstDate ? rangeText(curDays, curRange.firstDate, curRange.lastDate) : "없음"))), React.createElement("p", {
+      className: "gg-io-warn"
+    }, "불러오면 지금 기록은 불러온 기록으로 바뀌어요."), React.createElement("div", {
+      className: "gg-sheet-actions"
+    }, React.createElement("button", {
+      className: "gg-btn gg-btn-ghost",
+      onClick: () => {
+        setResult(null);
+        setApplyError(null);
+      }
+    }, "취소"), React.createElement("button", {
+      className: "gg-btn gg-btn-primary",
+      style: {
+        background: "var(--gg-accent)"
+      },
+      disabled: busy,
+      onClick: async () => {
+        if (busy) return;
+        setBusy(true);
+        setApplyError(null);
+        let res = null;
+        try {
+          res = await onApply(result);
+        } catch (_) {
+          res = { ok: false, message: "저장하지 못해서 불러오지 않았어요." };
+        }
+        if (!res || !res.ok) {
+          setBusy(false);
+          setApplyError(res && res.message || "저장하지 못해서 불러오지 않았어요.");
+        }
+      }
+    }, "불러오기")), applyError && React.createElement("p", {
+      className: "gg-io-error",
+      role: "alert"
+    }, applyError));
+  } else {
+    body = React.createElement(React.Fragment, null, React.createElement("p", {
+      className: "gg-io-lead"
+    }, "내보내기로 받아 둔 파일을 고르거나, 복사해 둔 글자를 붙여 넣어요."), React.createElement("input", {
+      ref: fileRef,
+      type: "file",
+      style: {
+        display: "none"
+      },
+      onChange: onFile
+    }), React.createElement("div", {
+      className: "gg-sheet-actions gg-io-gap"
+    }, React.createElement("button", {
+      className: "gg-btn gg-btn-primary",
+      style: {
+        background: "var(--gg-accent)"
+      },
+      onClick: () => fileRef.current && fileRef.current.click()
+    }, "파일 고르기")), React.createElement("div", {
+      className: "gg-field"
+    }, React.createElement("textarea", {
+      className: "gg-input gg-io-textarea",
+      rows: 4,
+      placeholder: "복사해 둔 글자를 여기에 붙여 넣어요",
+      value: text,
+      onChange: e => setText(e.target.value)
+    })), React.createElement("div", {
+      className: "gg-sheet-actions"
+    }, React.createElement("button", {
+      className: "gg-btn gg-btn-ghost gg-io-wide",
+      onClick: () => handleText(text)
+    }, "붙여 넣은 글자 읽기")), error && React.createElement("p", {
+      className: "gg-io-error",
+      role: "alert"
+    }, error));
+  }
+  return React.createElement("div", {
+    className: "gg-overlay",
+    onClick: onClose
+  }, React.createElement("div", {
+    className: "gg-sheet",
+    onClick: e => e.stopPropagation()
+  }, React.createElement("div", {
+    className: "gg-sheet-grip"
+  }), head, body));
+}
 const RANK_MEDALS = ["🥇", "🥈", "🥉"];
 function teamRangePreset(kind) {
   const now = new Date();
@@ -1701,4 +2225,4 @@ function TeamModal({
     className: "gg-teamrank-list"
   }, rows))));
 }
-export { App };
+export { App, buildExportText, readImportText, countEntryDays };
