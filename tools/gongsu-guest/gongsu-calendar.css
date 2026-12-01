@@ -304,6 +304,14 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .gg-io-gap { margin:0 0 16px; }
 .gg-sheet-actions .gg-io-wide { flex:1; }
 .gg-btn:disabled { opacity:.6; }
+.gg-io-input { font-size:16px; }
+.gg-io-or { display:flex; align-items:center; gap:10px; margin:16px 0 10px; font-size:12px; font-weight:700; color:var(--gg-ink-faint); }
+.gg-io-or::before, .gg-io-or::after { content:""; flex:1; height:1px; background:var(--gg-line); }
+.gg-io-note { margin:8px 0 0; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-recaptcha { margin:18px 0 0; font-size:11px; word-break:keep-all; overflow-wrap:anywhere; }
+.gg-io-recaptcha a { color:var(--gg-ink-soft); text-decoration:underline; }
+/* 로그인 기록 가져오기에서 싣는 App Check(reCAPTCHA) 배지가 단추를 덮지 않게 — 대신 겹창 맨 아래에 안내 글을 둔다 */
+.grecaptcha-badge { visibility:hidden; }
 .gg-toast { position:fixed; top:72px; left:50%; transform:translateX(-50%); z-index:40; max-width:calc(100% - 32px); padding:11px 18px; border-radius:12px; background:var(--gg-accent-dark); color:#fff; font-size:13.5px; font-weight:800; box-shadow:0 8px 24px rgba(30,25,18,.25); animation:gg-fade .18s ease; text-align:center; display:flex; align-items:center; gap:12px; word-break:keep-all; }
 .gg-toast-undo { flex-shrink:0; font-size:13px; font-weight:800; color:#F5C98A; padding:4px 2px; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
 

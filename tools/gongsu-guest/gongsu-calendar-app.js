@@ -384,6 +384,147 @@ function readImportText(text) {
     dropped
   };
 }
+/* ---- 옛 웹(로그인)의 서버 기록 가져오기 — 겹창을 열 때만 SDK 를 싣는다 · 옛 서버에는 쓰지 않는다 ---- */
+// 설정·App Check 키는 닫기 전 tools/shell/firebase-shell.js 그대로(공개 웹 설정)
+const OLD_FB_SDK_BASE = "https://www.gstatic.com/firebasejs/10.12.2/firebase-";
+const OLD_FB_CONFIG = {
+  apiKey: "AIzaSyAIPHUtjoIEjVDmgMgXD3-Moq5oz--2_xY",
+  authDomain: "healingcamp-51eb0.firebaseapp.com",
+  projectId: "healingcamp-51eb0",
+  storageBucket: "healingcamp-51eb0.firebasestorage.app",
+  appId: "1:147368194254:web:bb087f46ff60f4db62e09f"
+};
+const OLD_FB_APPCHECK_KEY = "6LeODVMtAAAAANkeTWgPXGpHO168GqdwwMFQzh7J";
+const OLD_FB_APP_NAME = "old-web";
+let oldFirebasePromise = null;
+function loadClassicScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("script load failed: " + src));
+    document.head.appendChild(s);
+  });
+}
+let oldAppCheckOn = false; // 앱 초기화와 따로 센다 — 앞에서 초기화만 되고 던졌어도 다음에 한 번은 켜지게
+let oldLoginRunning = false; // fetchLoginCalendar 가 도는 중 — 겹친 호출은 서버를 부르지 않고 'busy'
+function loadOldFirebase() {
+  if (oldFirebasePromise) return oldFirebasePromise;
+  oldFirebasePromise = (async () => {
+    if (!window.firebase) await loadClassicScript(OLD_FB_SDK_BASE + "app-compat.js");
+    if (!window.firebase.auth) await loadClassicScript(OLD_FB_SDK_BASE + "auth-compat.js");
+    if (!window.firebase.firestore) await loadClassicScript(OLD_FB_SDK_BASE + "firestore-compat.js");
+    if (!window.firebase.appCheck) await loadClassicScript(OLD_FB_SDK_BASE + "app-check-compat.js");
+    const fb = window.firebase;
+    let app = null;
+    try {
+      app = fb.app(OLD_FB_APP_NAME);
+    } catch (_) {
+      app = null;
+    }
+    if (!app) app = fb.initializeApp(OLD_FB_CONFIG, OLD_FB_APP_NAME);
+    if (!oldAppCheckOn) {
+      try {
+        fb.appCheck(app).activate(new fb.appCheck.ReCaptchaV3Provider(OLD_FB_APPCHECK_KEY), true);
+        oldAppCheckOn = true;
+      } catch (_) { /* App Check 없이도 진행 */ }
+    }
+    const auth = fb.auth(app);
+    // 로그인을 이 기기에 남기지 않는다(메모리에만) — 탭을 도중에 닫거나 로그아웃이 실패해도 남지 않게
+    try {
+      await auth.setPersistence(fb.auth.Auth.Persistence.NONE);
+    } catch (_) { /* noop */ }
+    return { firebase: fb, auth, db: fb.firestore(app) };
+  })();
+  // 싣기에 실패하면 다음에 겹창을 다시 열 때 처음부터 다시 해 본다
+  oldFirebasePromise.catch(() => {
+    oldFirebasePromise = null;
+  });
+  return oldFirebasePromise;
+}
+// 화면 없는 흐름: 로그인 → 내 달력 문서 읽기 → readImportText. 어느 길로 끝나든 로그아웃한다.
+// 옛 서버에 쓰는 호출은 없다(가입한 적 없는 구글 계정을 지우는 user.delete() 하나만 예외).
+async function fetchLoginCalendar(fb, how) {
+  // 앞 흐름이 아직 돌면 서버를 부르지 않는다(앞 흐름의 로그아웃이 뒤 흐름을 끊지 않게) — 이 길은 로그아웃도 하지 않는다
+  if (oldLoginRunning) return { ok: false, reason: "busy" };
+  const F = fb.firebase;
+  const auth = fb.auth;
+  const db = fb.db;
+  oldLoginRunning = true;
+  try {
+    let user = null;
+    if (how && how.mode === "password") {
+      const username = String(how.username == null ? "" : how.username).trim();
+      const pw = String(how.password == null ? "" : how.password);
+      if (!username) return { ok: false, reason: "no-username" };
+      if (!/^\d{6}$/.test(pw)) return { ok: false, reason: "bad-format" };
+      let found = null;
+      try {
+        const users = db.collection("tools_users");
+        let snap = await users.where("username", "==", username).limit(1).get();
+        if (snap.empty) snap = await users.where("name", "==", username).limit(1).get();
+        if (!snap.empty) found = snap.docs[0].data();
+      } catch (e) {
+        return { ok: false, reason: e && e.code === "permission-denied" ? "denied" : "network" };
+      }
+      const email = found && (found.authEmail || found.email);
+      if (!email) return { ok: false, reason: "bad-login" };
+      try {
+        const cred = await auth.signInWithEmailAndPassword(email, pw);
+        user = cred && cred.user;
+      } catch (e) {
+        const code = e && e.code;
+        return { ok: false, reason: code === "auth/network-request-failed" ? "network" : code === "auth/too-many-requests" ? "too-many" : "bad-login" };
+      }
+    } else if (how && how.mode === "google") {
+      let cred;
+      try {
+        // await 앞에서 바로 부른다 — 사파리는 누른 직후가 아니면 팝업을 막는다
+        cred = await auth.signInWithPopup(new F.auth.GoogleAuthProvider());
+      } catch (e) {
+        const code = e && e.code;
+        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return { ok: false, reason: "cancelled" };
+        if (code === "auth/operation-not-supported-in-this-environment" || code === "auth/disallowed-useragent") return { ok: false, reason: "inapp" };
+        if (code === "auth/popup-blocked") return { ok: false, reason: "popup-blocked" };
+        if (code === "auth/account-exists-with-different-credential") return { ok: false, reason: "use-id" };
+        if (code === "auth/too-many-requests") return { ok: false, reason: "too-many" };
+        return { ok: false, reason: "google-failed" };
+      }
+      user = cred && cred.user;
+      if (cred && cred.additionalUserInfo && cred.additionalUserInfo.isNewUser) {
+        // 가입한 적 없는 구글 계정 — 방금 생긴 인증 계정만 지운다(사용자 문서는 만들지 않는다)
+        try {
+          await user.delete();
+        } catch (_) { /* noop */ }
+        return { ok: false, reason: "not-registered" };
+      }
+    } else {
+      return { ok: false, reason: "bad-format" };
+    }
+    if (!user || !user.uid) return { ok: false, reason: "bad-login" };
+    let doc;
+    try {
+      doc = await db.collection("gongsu_calendars").doc(user.uid).get();
+    } catch (e) {
+      return { ok: false, reason: e && e.code === "permission-denied" ? "denied" : "network" };
+    }
+    const d = doc && doc.exists ? doc.data() : null;
+    if (!d || d.data == null) return { ok: false, reason: "no-calendar" };
+    const result = readImportText(typeof d.data === "string" ? d.data : JSON.stringify(d.data));
+    if (!result.ok) return { ok: false, reason: result.reason };
+    return { ok: true, result };
+  } finally {
+    try {
+      await auth.signOut();
+    } catch (_) { /* noop */ }
+    oldLoginRunning = false;
+  }
+}
+// 불러오기(파일·글자)와 로그인 기록 가져오기가 함께 쓰는 적용 길의 글
+const IMPORT_WORDS = {
+  import: { done: "불러왔어요", notDone: "불러오지 않았어요", undone: "불러오기 전으로 되돌렸어요" },
+  login: { done: "가져왔어요", notDone: "가져오지 않았어요", undone: "가져오기 전으로 되돌렸어요" }
+};
 function App() {
   const [state, setState] = useState(null);
   const [cursor, setCursor] = useState(() => {
@@ -402,6 +543,7 @@ function App() {
   const [showMyStats, setShowMyStats] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showOldLogin, setShowOldLogin] = useState(false);
   const [toast, setToast] = useState(null);
   const [showNetPay, setShowNetPay] = useState(true);
   // 게스트 데이터소실 경고 배너 — 세션(탭)마다 다시 보이게, 완전히 끄진 않음
@@ -429,11 +571,12 @@ function App() {
       setShowMyStats(false);
       setShowExport(false);
       setShowImport(false);
+      setShowOldLogin(false);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  const overlayKey = dayModal ? "day" : showMenu ? "menu" : showSummary ? "summary" : showChipEdit ? "settings" : showTeam ? "team" : showBulkPrice ? "bulkprice" : showMyStats ? "mystats" : showExport ? "export" : showImport ? "import" : null;
+  const overlayKey = dayModal ? "day" : showMenu ? "menu" : showSummary ? "summary" : showChipEdit ? "settings" : showTeam ? "team" : showBulkPrice ? "bulkprice" : showMyStats ? "mystats" : showExport ? "export" : showImport ? "import" : showOldLogin ? "oldlogin" : null;
   const prevOverlayKey = useRef(null);
   useEffect(() => {
     const prev = prevOverlayKey.current;
@@ -492,12 +635,13 @@ function App() {
   const undoImportRef = useRef(null);
   // 불러오기 — ① 지금 기록을 따로 떠 둔다(최근 셋만 남김) ② 본 열쇠에 바로 쓴다 ③ 화면을 바꾼다.
   // ①·② 가 실패하면 멈추고 { ok: false, message } 를 돌려준다(겹창이 그 글을 띄운다).
-  const applyImport = async result => {
+  const applyImport = async (result, kind) => {
+    const W = IMPORT_WORDS[kind] || IMPORT_WORDS.import;
     const backupPrefix = STORE_KEY + ":before-import-";
     try {
       await window.storage.set(backupPrefix + Date.now(), JSON.stringify(state));
     } catch (_) {
-      return { ok: false, message: "지금 기록을 떠 두지 못해서 불러오지 않았어요. 먼저 «기록 내보내기» 로 받아 둔 뒤 다시 해 주세요." };
+      return { ok: false, message: `지금 기록을 떠 두지 못해서 ${W.notDone}. 먼저 «기록 내보내기» 로 받아 둔 뒤 다시 해 주세요.` };
     }
     try {
       const lsPrefix = "gc_guest_" + backupPrefix;
@@ -512,24 +656,26 @@ function App() {
     try {
       await window.storage.set(STORE_KEY, JSON.stringify(result.state));
     } catch (_) {
-      return { ok: false, message: "저장하지 못해서 불러오지 않았어요." };
+      return { ok: false, message: `저장하지 못해서 ${W.notDone}.` };
     }
-    undoImportRef.current = state;
+    undoImportRef.current = { prev: state, kind };
     setState(result.state);
     closeOverlay();
-    setToast({ text: `기록 ${result.days}일을 불러왔어요`, undo: true });
+    setToast({ text: `기록 ${result.days}일을 ${W.done}`, undo: true });
     return { ok: true };
   };
   // 알림 띠의 «되돌리기» — 불러오기 직전 상태로 돌리고 본 열쇠에도 바로 쓴다
   const undoImport = () => {
-    const prev = undoImportRef.current;
-    if (!prev) return;
+    const held = undoImportRef.current;
+    if (!held) return;
     undoImportRef.current = null;
+    const prev = held.prev;
+    const W = IMPORT_WORDS[held.kind] || IMPORT_WORDS.import;
     setState(prev);
     try {
       Promise.resolve(window.storage.set(STORE_KEY, JSON.stringify(prev))).catch(() => {});
     } catch (_) { /* 0.5초 저장 effect 가 한 번 더 쓴다 */ }
-    setToast({ text: "불러오기 전으로 되돌렸어요" });
+    setToast({ text: W.undone });
   };
   const grid = useMemo(() => {
     const first = new Date(cursor.y, cursor.m, 1);
@@ -956,6 +1102,10 @@ function App() {
     onImport: () => {
       setShowMenu(false);
       setShowImport(true);
+    },
+    onOldLogin: () => {
+      setShowMenu(false);
+      setShowOldLogin(true);
     }
   }), showTeam && React.createElement(TeamModal, {
     onClose: closeOverlay
@@ -979,7 +1129,11 @@ function App() {
     entries: state.entries,
     onClose: closeOverlay,
     onApply: applyImport
-  }), toast && React.createElement("div", {
+  }), showOldLogin && React.createElement(OldLoginModal, {
+    entries: state.entries,
+    onClose: closeOverlay,
+    onApply: applyImport
+  }), toast &&React.createElement("div", {
     className: "gg-toast",
     role: "status"
   }, React.createElement("span", null, toast.text), toast.undo && React.createElement("button", {
@@ -1570,7 +1724,8 @@ function Sidebar({
   onBulkPrice,
   onMyStats,
   onExport,
-  onImport
+  onImport,
+  onOldLogin
 }) {
   return React.createElement("div", {
     className: "gg-overlay gg-sidesheet-overlay",
@@ -1618,6 +1773,11 @@ function Sidebar({
   }, React.createElement("span", {
     className: "gg-menuitem-icon"
   }, "📥"), React.createElement("span", null, "기록 불러오기")), React.createElement("button", {
+    className: "gg-menuitem",
+    onClick: onOldLogin
+  }, React.createElement("span", {
+    className: "gg-menuitem-icon"
+  }, "🔑"), React.createElement("span", null, "로그인 기록 가져오기")), React.createElement("button", {
     className: "gg-menuitem",
     style: { marginTop: "auto" },
     onClick: () => { onClose(); if (window.gcIsGuest) { location.href = "/eoga/"; } else { gcLogout(); } }
@@ -1953,6 +2113,238 @@ function ExportModal({
     onClick: saveFile
   }, "파일로 저장"))));
 }
+function sheetHead(title, onClose) {
+  return React.createElement("div", {
+    className: "gg-sheet-head"
+  }, React.createElement("div", {
+    className: "gg-sheet-date"
+  }, title), React.createElement("button", {
+    className: "gg-x",
+    onClick: onClose,
+    "aria-label": "닫기"
+  }, "✕"));
+}
+// 불러오기·로그인 기록 가져오기가 함께 쓰는 확인 걸음 — 적용은 부모의 applyImport 길
+function ImportConfirm({
+  result,
+  entries,
+  incomingLabel,
+  warnText,
+  applyLabel,
+  failText,
+  onCancel,
+  onApply
+}) {
+  const [busy, setBusy] = useState(false);
+  const [applyError, setApplyError] = useState(null);
+  const rangeText = (days, first, last) => first ? `${days}일 · ${fmtKDay(first)} ~ ${fmtKDay(last)}` : `${days}일`;
+  const curDays = countEntryDays(entries);
+  const curRange = entryDateRange(entries);
+  const exported = result.exportedAt ? new Date(result.exportedAt) : null;
+  const exportedOk = exported && !isNaN(exported.getTime());
+  return React.createElement(React.Fragment, null, React.createElement("div", {
+    className: "gg-io-summary"
+  }, React.createElement("div", null, incomingLabel + ": " + rangeText(result.days, result.firstDate, result.lastDate)), exportedOk && React.createElement("div", {
+    className: "gg-io-sub"
+  }, `내보낸 날: ${exported.getFullYear()}년 ${exported.getMonth() + 1}월 ${exported.getDate()}일`), React.createElement("div", {
+    className: "gg-io-sub"
+  }, "지금 기록: " + (curRange.firstDate ? rangeText(curDays, curRange.firstDate, curRange.lastDate) : "없음"))), React.createElement("p", {
+    className: "gg-io-warn"
+  }, warnText), React.createElement("div", {
+    className: "gg-sheet-actions"
+  }, React.createElement("button", {
+    className: "gg-btn gg-btn-ghost",
+    onClick: onCancel
+  }, "취소"), React.createElement("button", {
+    className: "gg-btn gg-btn-primary",
+    style: {
+      background: "var(--gg-accent)"
+    },
+    disabled: busy,
+    onClick: async () => {
+      if (busy) return;
+      setBusy(true);
+      setApplyError(null);
+      let res = null;
+      try {
+        res = await onApply(result);
+      } catch (_) {
+        res = { ok: false, message: failText };
+      }
+      if (!res || !res.ok) {
+        setBusy(false);
+        setApplyError(res && res.message || failText);
+      }
+    }
+  }, applyLabel)), applyError && React.createElement("p", {
+    className: "gg-io-error",
+    role: "alert"
+  }, applyError));
+}
+const OLD_LOGIN_MESSAGES = {
+  "no-username": "아이디를 적어 주세요.",
+  "bad-format": "비밀번호는 숫자 6자리예요.",
+  "bad-login": "아이디 또는 비밀번호가 맞지 않아요.",
+  "no-calendar": "이 계정에는 저장된 공수 기록이 없어요.",
+  "empty": "이 계정에는 저장된 공수 기록이 없어요.",
+  "denied": "이 계정으로는 기록을 읽을 수 없어요.",
+  "network": "연결하지 못했어요. 잠시 뒤 다시 해 주세요.",
+  "inapp": "이 브라우저에서는 Google 로그인이 안 돼요. 사파리나 크롬으로 열어 주세요.",
+  "not-registered": "이 Google 계정으로 가입한 기록이 없어요.",
+  "google-failed": "Google 로그인에 실패했어요. 다시 해 주세요.",
+  "busy": "앞의 확인이 끝나지 않았어요. 잠시 뒤 다시 해 주세요.",
+  "too-many": "시도가 너무 많았어요. 잠시 뒤 다시 해 주세요.",
+  "popup-blocked": "팝업이 막혔어요. 한 번 더 눌러 주세요.",
+  "use-id": "아이디로 가입한 계정이에요. 아이디와 비밀번호로 가져와 주세요.",
+  "not-json": "기록을 읽지 못했어요.",
+  "not-calendar": "기록을 읽지 못했어요.",
+  "newer-format": "기록을 읽지 못했어요."
+};
+// 예전에 로그인해서 쓰던 사람의 서버 기록을 이 브라우저로 한 번 가져온다 — 옛 서버는 읽기만 한다
+function OldLoginModal({
+  entries,
+  onClose,
+  onApply
+}) {
+  const [conn, setConn] = useState("connecting"); // connecting | ready | failed
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [result, setResult] = useState(null);
+  const fbRef = useRef(null);
+  const isKakao = /KAKAOTALK/i.test(navigator.userAgent || "");
+  useEffect(() => {
+    let alive = true;
+    loadOldFirebase().then(fb => {
+      if (!alive) return;
+      fbRef.current = fb;
+      setConn("ready");
+    }, () => {
+      if (alive) setConn("failed");
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const run = async how => {
+    if (busy || conn !== "ready" || !fbRef.current) return;
+    setBusy(true);
+    setError(null);
+    let r;
+    try {
+      r = await fetchLoginCalendar(fbRef.current, how);
+    } catch (_) {
+      r = { ok: false, reason: "network" };
+    }
+    setBusy(false);
+    setPassword("");
+    if (r.ok) {
+      setResult(r.result);
+    } else if (r.reason !== "cancelled") {
+      setError(OLD_LOGIN_MESSAGES[r.reason] || OLD_LOGIN_MESSAGES.network);
+    }
+  };
+  const blocked = busy || conn !== "ready";
+  const statusText = conn === "connecting" ? "연결하는 중…" : busy ? "기록을 찾는 중…" : null;
+  let body;
+  if (result) {
+    body = React.createElement(ImportConfirm, {
+      result,
+      entries,
+      incomingLabel: "가져올 기록",
+      warnText: "가져오면 지금 기록은 가져온 기록으로 바뀌어요.",
+      applyLabel: "가져오기",
+      failText: "저장하지 못해서 가져오지 않았어요.",
+      onCancel: () => setResult(null),
+      onApply: r => onApply(r, "login")
+    });
+  } else if (conn === "failed") {
+    body = React.createElement("p", {
+      className: "gg-io-error",
+      role: "alert"
+    }, "연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.");
+  } else {
+    body = React.createElement(React.Fragment, null, React.createElement("p", {
+      className: "gg-io-lead"
+    }, "예전에 로그인해서 쓰던 공수 기록을 이 브라우저로 가져와요. 가져온 뒤에는 로그인 없이 이어서 쓸 수 있어요."), React.createElement("form", {
+      onSubmit: e => {
+        e.preventDefault();
+        run({ mode: "password", username, password });
+      }
+    }, React.createElement("div", {
+      className: "gg-field"
+    }, React.createElement("label", null, "아이디"), React.createElement("input", {
+      className: "gg-input gg-io-input",
+      type: "text",
+      name: "username",
+      autoComplete: "username",
+      autoCapitalize: "none",
+      spellCheck: false,
+      value: username,
+      onChange: e => setUsername(e.target.value)
+    })), React.createElement("div", {
+      className: "gg-field"
+    }, React.createElement("label", null, "비밀번호"), React.createElement("input", {
+      className: "gg-input gg-io-input",
+      type: "password",
+      name: "password",
+      inputMode: "numeric",
+      maxLength: 6,
+      placeholder: "숫자 6자리",
+      autoComplete: "current-password",
+      value: password,
+      onChange: e => setPassword(e.target.value)
+    })), React.createElement("div", {
+      className: "gg-sheet-actions"
+    }, React.createElement("button", {
+      type: "submit",
+      className: "gg-btn gg-btn-primary",
+      style: {
+        background: "var(--gg-accent)"
+      },
+      disabled: blocked
+    }, "로그인하고 가져오기"))), React.createElement("div", {
+      className: "gg-io-or"
+    }, "또는"), isKakao ? React.createElement("p", {
+      className: "gg-io-warn"
+    }, "카톡 안에서는 Google 로그인이 안 돼요. 사파리나 크롬으로 열어 주세요.") : React.createElement("div", {
+      className: "gg-sheet-actions"
+    }, React.createElement("button", {
+      type: "button",
+      className: "gg-btn gg-btn-ghost gg-io-wide",
+      disabled: blocked,
+      onClick: () => run({ mode: "google" })
+    }, "Google 계정으로 가져오기")), !isKakao && React.createElement("p", {
+      className: "gg-hint gg-io-note"
+    }, "Google 로 가입했던 분만 눌러 주세요. 아이디로 가입했다면 위의 아이디·비밀번호로 가져와 주세요."), statusText && React.createElement("p", {
+      className: "gg-io-msg",
+      role: "status"
+    }, statusText), error && React.createElement("p", {
+      className: "gg-io-error",
+      role: "alert"
+    }, error));
+  }
+  return React.createElement("div", {
+    className: "gg-overlay",
+    onClick: onClose
+  }, React.createElement("div", {
+    className: "gg-sheet",
+    onClick: e => e.stopPropagation()
+  }, React.createElement("div", {
+    className: "gg-sheet-grip"
+  }), sheetHead("로그인 기록 가져오기", onClose), body, React.createElement("p", {
+    className: "gg-hint gg-io-recaptcha"
+  }, "이 화면은 reCAPTCHA 로 보호되며 Google ", React.createElement("a", {
+    href: "https://policies.google.com/privacy",
+    target: "_blank",
+    rel: "noopener"
+  }, "개인정보처리방침"), "과 ", React.createElement("a", {
+    href: "https://policies.google.com/terms",
+    target: "_blank",
+    rel: "noopener"
+  }, "서비스 약관"), "이 적용돼요.")));
+}
 function ImportModal({
   entries,
   onClose,
@@ -1961,8 +2353,6 @@ function ImportModal({
   const [text, setText] = useState("");
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [applyError, setApplyError] = useState(null);
   const fileRef = useRef(null);
   const ERR_NOT_CAL = "공수달력 기록이 아니에요. 내보내기로 받은 파일이나 글자인지 확인해 주세요.";
   const handleText = raw => {
@@ -1986,63 +2376,19 @@ function ImportModal({
       setError(ERR_NOT_CAL);
     }
   };
-  const rangeText = (days, first, last) => first ? `${days}일 · ${fmtKDay(first)} ~ ${fmtKDay(last)}` : `${days}일`;
-  const head = React.createElement("div", {
-    className: "gg-sheet-head"
-  }, React.createElement("div", {
-    className: "gg-sheet-date"
-  }, "기록 불러오기"), React.createElement("button", {
-    className: "gg-x",
-    onClick: onClose,
-    "aria-label": "닫기"
-  }, "✕"));
+  const head = sheetHead("기록 불러오기", onClose);
   let body;
   if (result) {
-    const curDays = countEntryDays(entries);
-    const curRange = entryDateRange(entries);
-    const exported = result.exportedAt ? new Date(result.exportedAt) : null;
-    const exportedOk = exported && !isNaN(exported.getTime());
-    body = React.createElement(React.Fragment, null, React.createElement("div", {
-      className: "gg-io-summary"
-    }, React.createElement("div", null, "불러올 기록: " + rangeText(result.days, result.firstDate, result.lastDate)), exportedOk && React.createElement("div", {
-      className: "gg-io-sub"
-    }, `내보낸 날: ${exported.getFullYear()}년 ${exported.getMonth() + 1}월 ${exported.getDate()}일`), React.createElement("div", {
-      className: "gg-io-sub"
-    }, "지금 기록: " + (curRange.firstDate ? rangeText(curDays, curRange.firstDate, curRange.lastDate) : "없음"))), React.createElement("p", {
-      className: "gg-io-warn"
-    }, "불러오면 지금 기록은 불러온 기록으로 바뀌어요."), React.createElement("div", {
-      className: "gg-sheet-actions"
-    }, React.createElement("button", {
-      className: "gg-btn gg-btn-ghost",
-      onClick: () => {
-        setResult(null);
-        setApplyError(null);
-      }
-    }, "취소"), React.createElement("button", {
-      className: "gg-btn gg-btn-primary",
-      style: {
-        background: "var(--gg-accent)"
-      },
-      disabled: busy,
-      onClick: async () => {
-        if (busy) return;
-        setBusy(true);
-        setApplyError(null);
-        let res = null;
-        try {
-          res = await onApply(result);
-        } catch (_) {
-          res = { ok: false, message: "저장하지 못해서 불러오지 않았어요." };
-        }
-        if (!res || !res.ok) {
-          setBusy(false);
-          setApplyError(res && res.message || "저장하지 못해서 불러오지 않았어요.");
-        }
-      }
-    }, "불러오기")), applyError && React.createElement("p", {
-      className: "gg-io-error",
-      role: "alert"
-    }, applyError));
+    body = React.createElement(ImportConfirm, {
+      result,
+      entries,
+      incomingLabel: "불러올 기록",
+      warnText: "불러오면 지금 기록은 불러온 기록으로 바뀌어요.",
+      applyLabel: "불러오기",
+      onCancel: () => setResult(null),
+      failText: "저장하지 못해서 불러오지 않았어요.",
+      onApply: r => onApply(r, "import")
+    });
   } else {
     body = React.createElement(React.Fragment, null, React.createElement("p", {
       className: "gg-io-lead"
@@ -2225,4 +2571,4 @@ function TeamModal({
     className: "gg-teamrank-list"
   }, rows))));
 }
-export { App, buildExportText, readImportText, countEntryDays };
+export { App, buildExportText, readImportText, countEntryDays, fetchLoginCalendar };

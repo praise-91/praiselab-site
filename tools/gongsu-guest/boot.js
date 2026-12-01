@@ -1,10 +1,11 @@
 // 공수달력 손님(로그인 없이 쓰던 사람) 전용 진입 — 웹판은 2026-11-30 닫음.
-// 이 화면은 Firebase 를 싣지 않고, 이 브라우저에 남은 손님 기록(localStorage 'gc_guest_…')만 읽고 쓴다.
+// 뜰 때는 Firebase 를 싣지 않는다(«로그인 기록 가져오기» 겹창을 열 때만 앱 파일이 싣는다).
+// 달력은 이 브라우저에 남은 손님 기록(localStorage 'gc_guest_…')만 읽고 쓴다.
 // 옛 tools/shell/views/gongsu-calendar-view.js 의 startGuest() 길만 남긴 것.
 // ⚠️ 이 폴더의 JS·CSS 를 고치면 ?v= 를 진입 HTML(tools/gongsu-calendar.html)·boot.js·import 에서 한꺼번에 올린다
 //    (정적 파일은 4시간 캐시 · HTML 만 바로 갱신된다).
 
-const V = '2';
+const V = '3';
 const REACT_SRC = '/tools/gongsu-guest/react.production.min.js?v=' + V;
 const REACT_DOM_SRC = '/tools/gongsu-guest/react-dom.production.min.js?v=' + V;
 
@@ -86,7 +87,7 @@ async function startGuest() {
 
   await loadScript(REACT_SRC);
   await loadScript(REACT_DOM_SRC);
-  const { App } = await import('./gongsu-calendar-app.js?v=2');
+  const { App } = await import('./gongsu-calendar-app.js?v=3');
   const root = window.ReactDOM.createRoot($('gc-react-root'));
   root.render(window.React.createElement(App));
   $('gc-loading').style.display = 'none';
